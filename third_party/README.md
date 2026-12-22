@@ -1,9 +1,12 @@
 Vendored header dependencies (no external downloads are needed to build RE2):
 
-- Containa: https://github.com/clapdb/Containa at bff9668b14f7d57ddbdb23cc6fad6f71e07f84aa.
-  Only the seven used container headers are included. Local changes replace throw paths with
-  abort, remove unused exception rollback code and iostream debug logging, and make B-tree
-  three-way search honor custom comparators. RE2 supplies a malloc-based allocator.
+- Containa: https://github.com/clapdb/Containa at 5e07350d6ea1a5f585630f704a39da43f07db946.
+  The eight used container headers (including `safecpp_containa.hpp`) are vendored verbatim
+  from upstream with no local patches; `-fno-exceptions` support, custom-comparator B-tree
+  search, `<cstdlib>` / conditional `<iostream>`, and optional `rutlang-ai/safecpp` hardening
+  (`CONTAINA_USE_SAFECPP`, automatically enabled when `RE2_USE_SAFECPP` is defined) are
+  included upstream via [clapdb/Containa#76](https://github.com/clapdb/Containa/pull/76).
+  RE2 supplies a malloc-based allocator.
   The aliased resize fill-value fix is included upstream via
   [clapdb/Containa#67](https://github.com/clapdb/Containa/pull/67).
   The aliased insertion-value fix is included upstream via
