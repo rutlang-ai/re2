@@ -17,13 +17,15 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
-
 #include <iterator>
 #include <limits>
 #include <memory>
 #include <utility>
+
+#include "safecpp_containa.hpp"
 
 #if __cplusplus >= 202002L || (defined(_MSVC_LANG) && _MSVC_LANG >= 202002L)
 #include <compare>
@@ -36,6 +38,9 @@
 #endif
 
 #define BTREE_DEBUG 0
+#if BTREE_DEBUG
+#include <iostream>
+#endif
 
 // Portable assume macro for compiler optimization hints
 #if defined(__clang__)
@@ -1351,10 +1356,12 @@ class btree_map
     template <typename K, typename V>
     void insert_into_leaf(leaf_node* leaf, size_type pos, K&& key, V&& value) {
         size_type count = leaf->count;
+        CONTAINA_CHECK(pos <= count && count < kMaxSlots);
         if (pos < count) {
             // Use memmove for trivially copyable types
             if constexpr (std::is_trivially_copyable_v<storage_type>) {
-                std::memmove(&leaf->slots[pos + 1], &leaf->slots[pos], (count - pos) * sizeof(storage_type));
+                std::memmove(&leaf->slots[pos + 1], &leaf->slots[pos],
+                             safe::checked_byte_size<storage_type>(count - pos));
             } else {
                 // Use std::move_backward for potentially better optimization
                 std::move_backward(&leaf->slots[pos], &leaf->slots[count], &leaf->slots[count + 1]);
@@ -1370,16 +1377,19 @@ class btree_map
     template <typename K, typename V>
     void insert_into_internal(internal_node* node, size_type pos, K&& key, V&& value, node_base* right_child) {
         size_type count = node->count;
+        CONTAINA_CHECK(pos <= count && count < kMaxSlots);
         if (pos < count) {
             // Use memmove for trivially copyable types
             if constexpr (std::is_trivially_copyable_v<storage_type>) {
-                std::memmove(&node->slots[pos + 1], &node->slots[pos], (count - pos) * sizeof(storage_type));
+                std::memmove(&node->slots[pos + 1], &node->slots[pos],
+                             safe::checked_byte_size<storage_type>(count - pos));
             } else {
                 // Use std::move_backward for potentially better optimization
                 std::move_backward(&node->slots[pos], &node->slots[count], &node->slots[count + 1]);
             }
             // Move children pointers
-            std::memmove(&node->children[pos + 2], &node->children[pos + 1], (count - pos) * sizeof(node_base*));
+            std::memmove(&node->children[pos + 2], &node->children[pos + 1],
+                         safe::checked_byte_size<node_base*>(count - pos));
             // Update positions for shifted children
             for (size_type i = pos + 2; i <= count + 1; ++i) {
                 if (node->children[i]) {
@@ -1401,6 +1411,7 @@ class btree_map
     // Optimized: single copy operation instead of copy-then-shift
     auto split_leaf(leaf_node* left) -> std::tuple<leaf_node*, Key, Value> {
         auto* right = create_leaf();
+        CONTAINA_CHECK(left->count >= 2 && left->count <= kMaxSlots);
         size_type mid = left->count / 2;
 
         // Extract median first (the element at mid goes up to parent)
@@ -1411,7 +1422,8 @@ class btree_map
         size_type right_count = left->count - mid - 1;  // Exclude median
         if constexpr (std::is_trivially_copyable_v<storage_type>) {
             if (right_count > 0) {
-                std::memcpy(&right->slots[0], &left->slots[mid + 1], right_count * sizeof(storage_type));
+                std::memcpy(&right->slots[0], &left->slots[mid + 1],
+                            safe::checked_byte_size<storage_type>(right_count));
             }
         } else {
             for (size_type i = 0; i < right_count; ++i) {
@@ -1429,6 +1441,7 @@ class btree_map
     // Optimized: use memcpy for slots and children pointers
     auto split_internal(internal_node* left) -> std::tuple<internal_node*, Key, Value> {
         auto* right = create_internal();
+        CONTAINA_CHECK(left->count >= 2 && left->count <= kMaxSlots);
         size_type mid = left->count / 2;
 
         // Median goes up
@@ -1439,7 +1452,8 @@ class btree_map
         size_type right_count = left->count - mid - 1;
         if constexpr (std::is_trivially_copyable_v<storage_type>) {
             if (right_count > 0) {
-                std::memcpy(&right->slots[0], &left->slots[mid + 1], right_count * sizeof(storage_type));
+                std::memcpy(&right->slots[0], &left->slots[mid + 1],
+                            safe::checked_byte_size<storage_type>(right_count));
             }
         } else {
             for (size_type i = 0; i < right_count; ++i) {
@@ -1449,7 +1463,8 @@ class btree_map
 
         // Move children pointers with memcpy, then update parent/position
         size_type children_count = right_count + 1;
-        std::memcpy(&right->children[0], &left->children[mid + 1], children_count * sizeof(node_base*));
+        std::memcpy(&right->children[0], &left->children[mid + 1],
+                    safe::checked_byte_size<node_base*>(children_count));
 
         // Update parent and position for moved children, clear old pointers
         for (size_type i = 0; i < children_count; ++i) {
@@ -1577,7 +1592,10 @@ class btree_map
                 inserted_pos = pos;
             } else if (pos == mid) {
                 // New element IS the median - it goes to parent, not a leaf
-
+#if BTREE_DEBUG
+                std::cerr << "[DEBUG] pos==mid case: pos=" << pos << " mid=" << mid
+                          << " key type=" << typeid(Key).name() << std::endl;
+#endif
                 // Move elements [mid, count) to right
                 if constexpr (std::is_trivially_copyable_v<storage_type>) {
                     std::memcpy(new_right->slots, &leaf->slots[mid], (leaf->count - mid) * sizeof(storage_type));
@@ -1591,7 +1609,9 @@ class btree_map
 
                 median_key = std::forward<K>(key);
                 median_value = std::forward<V>(value);
-
+#if BTREE_DEBUG
+                std::cerr << "[DEBUG] median assigned, inserted_node=nullptr" << std::endl;
+#endif
                 // Element goes to internal node - we'll return the parent position later
                 inserted_node = nullptr;  // Will be set after parent insert
                 inserted_pos = 0;
@@ -1642,23 +1662,33 @@ class btree_map
                 _root = new_root;
                 // If element was the median, it's now in the root
                 if (inserted_node == nullptr) {
-
+#if BTREE_DEBUG
+                    std::cerr << "[DEBUG] Returning new_root, pos=0, slot[0].second='" << new_root->slots[0].second
+                              << "'" << std::endl;
+#endif
                     return {new_root, 0};
                 }
             } else {
                 // Insert median into parent
                 auto* parent = static_cast<internal_node*>(leaf->parent);
                 size_type parent_pos = leaf->position;
-
+#if BTREE_DEBUG
+                std::cerr << "[DEBUG] Inserting median into parent at pos=" << parent_pos << std::endl;
+#endif
                 auto [pnode, ppos] =
                   insert_and_split_impl(parent, parent_pos, std::move(median_key), std::move(median_value), new_right);
                 // If element was the median, return the parent position
                 if (inserted_node == nullptr) {
-
+#if BTREE_DEBUG
+                    std::cerr << "[DEBUG] Returning parent result: ppos=" << ppos << std::endl;
+#endif
                     return {pnode, ppos};
                 }
             }
-
+#if BTREE_DEBUG
+            std::cerr << "[DEBUG] Returning leaf result: node=" << (void*)inserted_node << " pos=" << inserted_pos
+                      << std::endl;
+#endif
             return {inserted_node, inserted_pos};
         } else {
             auto* internal = static_cast<internal_node*>(node);
@@ -3973,7 +4003,7 @@ public:
     {
         auto it = find(key);
         if (it == end()) {
-            std::abort();
+            CONTAINA_THROW_OUT_OF_RANGE("btree_map::at: key not found");
         }
         if (it._node->is_leaf_node()) {
             return static_cast<leaf_node*>(it._node)->value(it._pos);
@@ -3986,7 +4016,7 @@ public:
     {
         auto it = find(key);
         if (it == end()) {
-            std::abort();
+            CONTAINA_THROW_OUT_OF_RANGE("btree_map::at: key not found");
         }
         if (it._node->is_leaf_node()) {
             return static_cast<const leaf_node*>(it._node)->value(it._pos);

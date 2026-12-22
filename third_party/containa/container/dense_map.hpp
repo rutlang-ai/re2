@@ -35,8 +35,11 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
+
+#include "safecpp_containa.hpp"
 
 // SIMD support detection
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
@@ -861,6 +864,7 @@ public:
                 for (size_t i = 0; i < other.capacity_; ++i) {
                     if (detail::is_full(other.ctrl_[i])) {
                         ctrl_[i] = other.ctrl_[i];
+                        if (i < kGroupWidth) ctrl_[capacity_ + i] = ctrl_[i];
                         AllocTraits::construct(alloc_, slots_ + i, other.slots_[i]);
                     }
                 }
@@ -910,6 +914,7 @@ public:
                 for (size_t i = 0; i < other.capacity_; ++i) {
                     if (detail::is_full(other.ctrl_[i])) {
                         ctrl_[i] = other.ctrl_[i];
+                        if (i < kGroupWidth) ctrl_[capacity_ + i] = ctrl_[i];
                         AllocTraits::construct(alloc_, slots_ + i, other.slots_[i]);
                     }
                 }
@@ -1042,6 +1047,7 @@ public:
                         for (size_t i = 0; i < other.capacity_; ++i) {
                             if (detail::is_full(other.ctrl_[i])) {
                                 ctrl_[i] = other.ctrl_[i];
+                                if (i < kGroupWidth) ctrl_[capacity_ + i] = ctrl_[i];
                                 AllocTraits::construct(alloc_, slots_ + i, other.slots_[i]);
                             }
                         }
@@ -1177,10 +1183,60 @@ public:
         if constexpr (kUseInline) {
             if (capacity_ == 0) return;
 
-            const size_type hash = static_cast<size_type>(hash_(key));
+            prefetch_prehashed(static_cast<size_type>(hash_(key)));
+        }
+    }
+
+    /// Best-effort prefetch for the initial probe location from an already computed hash. The hash must be the
+    /// same size_type value that this map's hasher would return. Unsupported storage layouts and unallocated
+    /// inline tables are no-ops. This does not allocate or change the container's logical contents, size, or
+    /// capacity.
+    void prefetch_prehashed(size_type hash) const noexcept {
+        (void)hash;
+        if constexpr (kUseInline) {
+            if (capacity_ == 0) return;
+
             const auto position = hash & (capacity_ - 1);
             DENSE_MAP_PREFETCH(ctrl_ + position);
             DENSE_MAP_PREFETCH(slots_ + position);
+        }
+    }
+
+    /// Prefetch initial probe metadata using this map's own hash: inline control bytes or a flat bucket.
+    /// Candidate value hints are separate so a two-stage caller can avoid warming an unused initial value slot.
+    void prefetch_bucket_prehashed(size_type hash) const noexcept {
+        (void)hash;
+        if constexpr (kUseInline) {
+            if (capacity_ == 0) return;
+            DENSE_MAP_PREFETCH(ctrl_ + (hash & (capacity_ - 1)));
+        } else if constexpr (kUseFlat) {
+            if (capacity_ == 0) return;
+            DENSE_MAP_PREFETCH(buckets_ + (hash >> shift_));
+        }
+    }
+
+    /// Warm candidate values after prefetching probe metadata. Inline tables hint the first fingerprint match
+    /// and first writable slot in the initial group; flat tables hint the initial bucket's value. Collisions
+    /// and intervening inserts may select other slots. This never allocates, hashes, compares keys or mutates.
+    void prefetch_value_prehashed(size_type hash) const noexcept {
+        (void)hash;
+        if constexpr (kUseInline) {
+            if (capacity_ == 0) return;
+            const detail::ProbeSeq seq(hash, capacity_ - 1);
+            const detail::Group group(ctrl_ + seq.offset());
+            if (auto matches = group.match(detail::h2(hash))) {
+                DENSE_MAP_PREFETCH(slots_ + seq.offset(matches.lowest_set_bit()));
+            }
+            if (auto available = group.match_empty_or_deleted()) {
+                DENSE_MAP_PREFETCH(slots_ + seq.offset(available.lowest_set_bit()));
+            }
+        } else if constexpr (kUseFlat) {
+            if (capacity_ == 0) return;
+
+            const auto& bucket = buckets_[hash >> shift_];
+            if (bucket.dist_and_fingerprint != 0) {
+                DENSE_MAP_PREFETCH(values_ + bucket.value_idx);
+            }
         }
     }
 
@@ -1378,6 +1434,30 @@ public:
         return try_emplace_prehashed_impl(hash, std::forward<K>(key), std::forward<Args>(args)...);
     }
 
+    /// Set-only borrowed lookup. factory() returns a Key by value only on a miss. The supplied hash must be
+    /// hash_function()(the constructed Key), and that Key must compare equal to lookup. The factory must
+    /// not mutate this container. A duplicate neither invokes the factory nor relocates existing keys.
+    template <typename K, typename Factory>
+    requires(std::is_void_v<T> && requires { typename KeyEqual::is_transparent; } && std::is_invocable_v<Factory&> &&
+             std::is_same_v<std::remove_cv_t<std::invoke_result_t<Factory&>>, Key> &&
+             std::is_invocable_r_v<bool, const KeyEqual&, const K&, const Key&>)
+    std::pair<iterator, bool> lazy_emplace_prehashed(size_t hash, const K& lookup, Factory factory) {
+        bool relocates_keys = growth_left_ == 0;
+        if constexpr (!kUseInline) {
+            relocates_keys = relocates_keys || size_ == values_capacity_;
+        }
+        if (DENSE_MAP_UNLIKELY(relocates_keys)) {
+            if (size_ != 0) {
+                auto existing = find_prehashed_impl(hash, lookup);
+                if (existing != end()) return {existing, false};
+            }
+            // The lookup and the factory can borrow a key that growth is about to relocate.
+            Key owned = std::invoke(factory);
+            return try_emplace_prehashed_impl(hash, owned, [&owned]() -> Key { return std::move_if_noexcept(owned); });
+        }
+        return try_emplace_prehashed_impl(hash, lookup, std::move(factory));
+    }
+
     iterator erase(const_iterator pos) {
         if constexpr (kUseInline) {
             assert(pos.ctrl_ != nullptr);
@@ -1449,7 +1529,7 @@ public:
     U& at(const Key& key) {
         auto it = find(key);
         if (it == end()) {
-            std::abort();
+            CONTAINA_THROW_OUT_OF_RANGE("dense_map::at: key not found");
         }
         return it->second;
     }
@@ -1458,7 +1538,7 @@ public:
     const U& at(const Key& key) const {
         auto it = find(key);
         if (it == end()) {
-            std::abort();
+            CONTAINA_THROW_OUT_OF_RANGE("dense_map::at: key not found");
         }
         return it->second;
     }
@@ -1549,7 +1629,7 @@ public:
     void rehash(size_type count) {
         auto min_size = required_bucket_capacity(size_);
         if (!min_size) {
-            std::abort();
+            CONTAINA_THROW_LENGTH_ERROR("dense_map::rehash: entry count is too large");
         }
         count = std::max({count, *min_size, kMinCapacity});
         count = normalize_capacity(count);
@@ -1561,7 +1641,7 @@ public:
     void reserve(size_type count) {
         auto required = required_bucket_capacity(count);
         if (!required) {
-            std::abort();
+            CONTAINA_THROW_LENGTH_ERROR("dense_map::reserve: entry count is too large");
         }
         if (*required > capacity_) {
             rehash(*required);
@@ -1572,7 +1652,7 @@ public:
     // trades memory for stable value addresses while inserting up to count elements.
     void reserve_values(size_type count) {
         if (count > kMaxEntryCount) {
-            std::abort();
+            CONTAINA_THROW_LENGTH_ERROR("dense_map::reserve_values: entry count is too large");
         }
         if constexpr (!kUseInline) {
             if (count > values_capacity_) {
@@ -1591,17 +1671,19 @@ public:
 private:
     // Round up to power of 2, minimum kGroupWidth
     static std::optional<size_type> checked_add(size_type lhs, size_type rhs) noexcept {
-        if (rhs > std::numeric_limits<size_type>::max() - lhs) {
+        size_type out = 0;
+        if (!safe::checked_add_size(lhs, rhs, &out)) {
             return std::nullopt;
         }
-        return lhs + rhs;
+        return out;
     }
 
     static std::optional<size_type> checked_multiply(size_type lhs, size_type rhs) noexcept {
-        if (lhs != 0 && rhs > std::numeric_limits<size_type>::max() / lhs) {
+        size_type out = 0;
+        if (!safe::checked_mul_size(lhs, rhs, &out)) {
             return std::nullopt;
         }
-        return lhs * rhs;
+        return out;
     }
 
     static std::optional<size_type> try_normalize_capacity(size_type n) noexcept {
@@ -1708,7 +1790,7 @@ private:
     static size_t normalize_capacity(size_t n) {
         auto normalized = try_normalize_capacity(n);
         if (!normalized) {
-            std::abort();
+            CONTAINA_THROW_LENGTH_ERROR("dense_map: capacity is too large");
         }
         return *normalized;
     }
@@ -1727,12 +1809,23 @@ private:
         if constexpr (kUseInline) {
             // Publish the new storage only after both allocations succeed. This also leaves
             // a default-constructed table usable after its first insertion fails.
+            const size_t ctrl_len = safe::checked_add_or_trap(
+                safe::checked_add_or_trap(cap, kGroupWidth), 1);
             CtrlAlloc ctrl_alloc(alloc_);
             auto* new_ctrl = std::allocator_traits<CtrlAlloc>::allocate(
-                ctrl_alloc, cap + kGroupWidth + 1);
+                ctrl_alloc, ctrl_len);
             SlotAlloc slot_alloc(alloc_);
             value_type* new_slots;
+#if defined(__cpp_exceptions)
+            try {
                 new_slots = std::allocator_traits<SlotAlloc>::allocate(slot_alloc, cap);
+            } catch (...) {
+                std::allocator_traits<CtrlAlloc>::deallocate(ctrl_alloc, new_ctrl, ctrl_len);
+                throw;
+            }
+#else
+            new_slots = std::allocator_traits<SlotAlloc>::allocate(slot_alloc, cap);
+#endif
             std::memset(new_ctrl, static_cast<int>(detail::kEmpty), cap + kGroupWidth);
             new_ctrl[cap + kGroupWidth] = detail::kSentinel;
             ctrl_ = new_ctrl;
@@ -1748,7 +1841,7 @@ private:
             BucketAlloc bucket_alloc(alloc_);
             buckets_ = std::allocator_traits<BucketAlloc>::allocate(bucket_alloc, cap);
             // Initialize all buckets as empty (Bucket is trivially copyable, set_empty() zeros both fields)
-            std::memset(buckets_, 0, cap * sizeof(detail::Bucket));
+            std::memset(buckets_, 0, safe::checked_byte_size<detail::Bucket>(cap));
 
             // Reuse a value array reserved before the first bucket allocation. Otherwise emplace() after
             // reserve_values() would orphan that allocation when initialize() creates the first buckets.
@@ -2200,10 +2293,15 @@ private:
 
             const bool was_deleted = detail::is_deleted(ctrl_[idx]);
             const int8_t h2_val = detail::h2(hash);
-            AllocTraits::construct(alloc_, slots_ + idx,
-                                   std::piecewise_construct,
-                                   std::forward_as_tuple(std::forward<K>(key)),
-                                   std::forward_as_tuple(std::forward<Args>(args)...));
+            if constexpr (std::is_void_v<T>) {
+                static_assert(sizeof...(Args) == 1);
+                Key owned = std::invoke(std::get<0>(std::forward_as_tuple(args...)));
+                AllocTraits::construct(alloc_, slots_ + idx, std::move_if_noexcept(owned));
+            } else {
+                AllocTraits::construct(alloc_, slots_ + idx, std::piecewise_construct,
+                                       std::forward_as_tuple(std::forward<K>(key)),
+                                       std::forward_as_tuple(std::forward<Args>(args)...));
+            }
 
             // Publish only a fully constructed value, preserving empty/deleted slots on exceptions.
             ctrl_[idx] = h2_val;
@@ -2241,10 +2339,15 @@ private:
 
             // Construct new value at end of values array
             const uint32_t new_value_idx = static_cast<uint32_t>(size_);
-            AllocTraits::construct(alloc_, values_ + new_value_idx,
-                                   std::piecewise_construct,
-                                   std::forward_as_tuple(std::forward<K>(key)),
-                                   std::forward_as_tuple(std::forward<Args>(args)...));
+            if constexpr (std::is_void_v<T>) {
+                static_assert(sizeof...(Args) == 1);
+                Key owned = std::invoke(std::get<0>(std::forward_as_tuple(args...)));
+                AllocTraits::construct(alloc_, values_ + new_value_idx, std::move_if_noexcept(owned));
+            } else {
+                AllocTraits::construct(alloc_, values_ + new_value_idx, std::piecewise_construct,
+                                       std::forward_as_tuple(std::forward<K>(key)),
+                                       std::forward_as_tuple(std::forward<Args>(args)...));
+            }
             ++size_;
             --growth_left_;
 
@@ -2293,10 +2396,15 @@ private:
 
             // Construct new value at end of values array
             const uint32_t new_value_idx = static_cast<uint32_t>(size_);
-            AllocTraits::construct(alloc_, values_ + new_value_idx,
-                                   std::piecewise_construct,
-                                   std::forward_as_tuple(std::forward<K>(key)),
-                                   std::forward_as_tuple(std::forward<Args>(args)...));
+            if constexpr (std::is_void_v<T>) {
+                static_assert(sizeof...(Args) == 1);
+                Key owned = std::invoke(std::get<0>(std::forward_as_tuple(args...)));
+                AllocTraits::construct(alloc_, values_ + new_value_idx, std::move_if_noexcept(owned));
+            } else {
+                AllocTraits::construct(alloc_, values_ + new_value_idx, std::piecewise_construct,
+                                       std::forward_as_tuple(std::forward<K>(key)),
+                                       std::forward_as_tuple(std::forward<Args>(args)...));
+            }
 
             // Insert into slot
             const bool was_deleted = detail::is_deleted(ctrl_[insert_slot]);
@@ -2319,7 +2427,7 @@ private:
                                  ? std::optional<size_t>{size_t{8}}
                                  : checked_multiply(values_capacity_, 2);
         if (!growth_capacity) {
-            std::abort();
+            CONTAINA_THROW_LENGTH_ERROR("dense_map::reserve_values: value capacity is too large");
         }
         size_t new_capacity = std::max(*growth_capacity, minimum_capacity);
         SlotAlloc slot_alloc(alloc_);
@@ -2528,7 +2636,24 @@ private:
 
             // Allocate both new buffers before retiring any old storage. A failed allocation
             // must leave the existing table usable and owned, including on an empty table.
+#if defined(__cpp_exceptions)
+            try {
                 initialize(new_capacity);
+            } catch (...) {
+                ctrl_ = old_ctrl;
+                slots_ = old_slots;
+                capacity_ = old_capacity;
+                size_ = old_size;
+                growth_left_ = old_growth_left;
+                shift_ = old_shift;
+                throw;
+            }
+#else
+            (void)old_size;
+            (void)old_growth_left;
+            (void)old_shift;
+            initialize(new_capacity);
+#endif
 
             for (size_t i = 0; i < old_capacity; ++i) {
                 if (detail::is_full(old_ctrl[i])) {
@@ -2581,16 +2706,35 @@ private:
             size_ = 0;
             growth_left_ = capacity_to_growth(capacity_);
 
-            // Reinsert all values (values stay in place!) using ankerl-style
-            for (size_t i = 0; i < old_size; ++i) {
-                const size_t hash = hash_(get_key(values_[i]));
-                auto dist_and_fp = detail::Bucket::make_dist_and_fingerprint(hash);
-                size_t bucket_idx = hash >> shift_;  // HIGH bits for bucket index
-
-                // Robin Hood insertion: place and shift up
-                place_and_shift_up(bucket_idx, dist_and_fp, static_cast<uint32_t>(i));
+            // Values retain their iteration order while the new bucket array is populated.
+            auto reinsert = [&](size_t i, size_t hash) {
+                place_and_shift_up(hash >> shift_, detail::Bucket::make_dist_and_fingerprint(hash),
+                                   static_cast<uint32_t>(i));
                 ++size_;
                 --growth_left_;
+            };
+            size_t i = 0;
+            if constexpr (std::is_void_v<T> && std::is_integral_v<Key> && sizeof(Key) == 8 &&
+                          std::is_same_v<Hash, dense_hash<Key>>) {
+                // In large integer sets most new buckets are cold. Issue their independent
+                // prefetches together before probing them in the original insertion order.
+                constexpr size_t kBatchSize = 64;
+                constexpr size_t kMinPrefetchSize = 32768;
+                if (old_size >= kMinPrefetchSize) {
+                    size_t hashes[kBatchSize];
+                    for (; old_size - i >= kBatchSize; i += kBatchSize) {
+                        for (size_t j = 0; j < kBatchSize; ++j) {
+                            hashes[j] = hash_(get_key(values_[i + j]));
+                            DENSE_MAP_PREFETCH(buckets_ + (hashes[j] >> shift_));
+                        }
+                        for (size_t j = 0; j < kBatchSize; ++j) {
+                            reinsert(i + j, hashes[j]);
+                        }
+                    }
+                }
+            }
+            for (; i < old_size; ++i) {
+                reinsert(i, hash_(get_key(values_[i])));
             }
 
             // Deallocate old buckets
