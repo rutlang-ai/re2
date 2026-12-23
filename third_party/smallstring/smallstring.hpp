@@ -29,7 +29,11 @@
 // deleted constructor. That is fmt's behaviour, not smallstring's (a TU that does nothing but
 // `import fmt;` and name fmt::formatter<std::string_view> fails identically), and it is why every
 // attempt to route this header's fmt through the module has been a bug.
-#if defined(STDB_USE_FMT_MODULE) && !defined(FMT_ATTACH_TO_GLOBAL_MODULE)
+#if !defined(SMALLSTRING_ENABLE_FMT)
+#define SMALLSTRING_ENABLE_FMT 1
+#endif
+
+#if SMALLSTRING_ENABLE_FMT && defined(STDB_USE_FMT_MODULE) && !defined(FMT_ATTACH_TO_GLOBAL_MODULE)
 #error "smallstring reads fmt textually and specialises fmt::formatter, so an fmt built as a C++20 module must be built with FMT_ATTACH_TO_GLOBAL_MODULE -- otherwise its declarations attach to module `fmt` and the textual ones here cannot match them."
 #endif
 
@@ -52,7 +56,9 @@
 //
 // Keeping the include here costs nothing: it is the same <fmt/format.h> the interface unit read, and
 // under FMT_ATTACH_TO_GLOBAL_MODULE (see the top of this file) the same entities either way.
-#include "third_party/fmt/include/fmt/format.h"
+#if SMALLSTRING_ENABLE_FMT
+#include <fmt/format.h>
+#endif
 
 import smallstring;
 
@@ -78,7 +84,11 @@ import smallstring;
 
 // This is the branch that carries the body, so it is the one that *defines* the formatter
 // specialisation -- the case the note at the top of this file is really about. Textual, always.
-#include "third_party/fmt/include/fmt/format.h"
+#if SMALLSTRING_ENABLE_FMT
+#include <fmt/format.h>
+#endif
+
+#include "safecpp_smallstring.hpp"
 
 #endif  // !SMALLSTRING_MODULE_INTERFACE
 
@@ -105,7 +115,11 @@ template <uint64_t N>
     // (from <Hacker's Delight 2rd edition>,Chapter 3.)
     static_assert((N & (N - 1)) == 0, "AlignUpToN, N is power of 2");
     static_assert(N >= kMinAlignSize, "AlignUpToN, N should be more than 8");  // align to 2/4 doesnt make sense
-    return (n + N - 1) & static_cast<uint64_t>(-N);
+    uint64_t sum = 0;
+    if (!safe::checked_add_u64(n, N - 1, &sum)) [[unlikely]] {
+        safe::trap();
+    }
+    return sum & static_cast<uint64_t>(-N);
 }
 
 }  // namespace detail
@@ -599,19 +613,18 @@ struct malloc_core
         switch (flag) {
             case 0: {
                 // Internal buffer, the size is stored in the internal_core
-                if (new_size > internal_buffer_size()) std::abort();
+                SMALLSTRING_CHECK(new_size <= internal_buffer_size());
                 internal.internal_size = static_cast<uint8_t>(new_size);
                 // set the terminator
                 if constexpr (NullTerminated) {
-                    Assert(internal.internal_size < 7, "internal size exceeds limit");
+                    SMALLSTRING_CHECK(internal.internal_size < 7);
                     internal.data[new_size] = '\0';
                 }
                 break;
             }
             case 1: {
                 // Short buffer, the size is stored in the external_core
-                Assert(new_size <= (external.cap_size.cap + 1UL) * 8UL - (NullTerminated ? 1UL : 0UL),
-                       "the new size should be less than the max real capacity");
+                SMALLSTRING_CHECK(new_size <= (external.cap_size.cap + 1UL) * 8UL - (NullTerminated ? 1UL : 0UL));
                 external.cap_size.size = static_cast<uint16_t>(new_size);
                 if constexpr (NullTerminated) {
                     reinterpret_cast<Char*>(external.c_str_ptr)[new_size] = '\0';
@@ -652,22 +665,21 @@ struct malloc_core
         #pragma GCC diagnostic ignored "-Wconversion"
         switch (flag) {
             case 0:
-                Assert(internal.internal_size + size_to_increase <= internal_buffer_size(),
-                       "the new size should be less than the capacity");
+                SMALLSTRING_CHECK(size_to_increase <= internal_buffer_size() - internal.internal_size);
                 internal.internal_size += size_to_increase;
                 if constexpr (NullTerminated) {
                     internal.data[internal.internal_size] = '\0';
                 }
                 break;
             case 1:
-                Assert(size_to_increase <= idle_capacity(), "the size to increase should be less than the idle size");
+                SMALLSTRING_CHECK(size_to_increase <= idle_capacity());
                 external.cap_size.size += size_to_increase;
                 if constexpr (NullTerminated) {
                     reinterpret_cast<Char*>(external.c_str_ptr)[external.cap_size.size] = '\0';
                 }
                 break;
             case 2: {
-                Assert(size_to_increase <= idle_capacity(), "the size to increase should be less than the idle size");
+                SMALLSTRING_CHECK(size_to_increase <= idle_capacity());
                 external.idle.idle_or_ignore -= size_to_increase;
                 [[maybe_unused]] auto new_str_size = increase_size_to_buffer_header(size_to_increase);
                 if constexpr (NullTerminated) {
@@ -676,7 +688,7 @@ struct malloc_core
                 break;
             }
             case 3: {
-                Assert(size_to_increase <= idle_capacity(), "the size to increase should be less than the idle size");
+                SMALLSTRING_CHECK(size_to_increase <= idle_capacity());
                 [[maybe_unused]] auto new_str_size = increase_size_to_buffer_header(size_to_increase);
                 if constexpr (NullTerminated) {
                     reinterpret_cast<Char*>(external.c_str_ptr)[new_str_size] = '\0';
@@ -700,23 +712,21 @@ struct malloc_core
         auto flag = external.idle.flag;
         switch (flag) {
             case 0:
-                Assert(size_to_decrease <= internal.internal_size, "the size to decrease should be less than the size");
+                SMALLSTRING_CHECK(size_to_decrease <= internal.internal_size);
                 internal.internal_size -= size_to_decrease;
                 if constexpr (NullTerminated) {
                     internal.data[internal.internal_size] = '\0';
                 }
                 break;
             case 1:
-                Assert(size_to_decrease <= external.cap_size.size,
-                       "the size to decrease should be less than the current size");
+                SMALLSTRING_CHECK(size_to_decrease <= external.cap_size.size);
                 external.cap_size.size -= size_to_decrease;
                 if constexpr (NullTerminated) {
                     reinterpret_cast<Char*>(external.c_str_ptr)[external.cap_size.size] = '\0';
                 }
                 break;
             case 2: {
-                Assert(size_to_decrease <= size_from_buffer_header(),
-                       "the size to decrease should be less than the current size");
+                SMALLSTRING_CHECK(size_to_decrease <= size_from_buffer_header());
                 external.idle.idle_or_ignore += size_to_decrease;
                 [[maybe_unused]] auto new_str_size = decrease_size_to_buffer_header(size_to_decrease);
                 if constexpr (NullTerminated) {
@@ -725,8 +735,7 @@ struct malloc_core
                 break;
             }
             case 3: {
-                Assert(size_to_decrease <= size_from_buffer_header(),
-                       "the size to decrease should be less than the idle size");
+                SMALLSTRING_CHECK(size_to_decrease <= size_from_buffer_header());
                 [[maybe_unused]] auto new_str_size = decrease_size_to_buffer_header(size_to_decrease);
                 if constexpr (NullTerminated) {
                     reinterpret_cast<Char*>(external.c_str_ptr)[new_str_size] = '\0';
@@ -1047,8 +1056,7 @@ class small_string_buffer
                 Assert(type_and_size.buffer_size % 8 == 0, "the buffer_size should be aligned to 8");
                 void* buf = nullptr;
                 if constexpr (core_type::use_std_allocator::value) {
-                    buf = std::malloc(new_buffer_size);
-                    if (!buf) std::abort();
+                    buf = safe::checked_alloc(std::malloc(new_buffer_size));
                 } else {
                     buf = allocator_ptr->allocate(new_buffer_size);
                 }
@@ -1060,8 +1068,7 @@ class small_string_buffer
             case CoreType::Median: {
                 void* buf = nullptr;
                 if constexpr (core_type::use_std_allocator::value) {
-                    buf = std::malloc(new_buffer_size);
-                    if (!buf) std::abort();
+                    buf = safe::checked_alloc(std::malloc(new_buffer_size));
                 } else {
                     buf = allocator_ptr->allocate(new_buffer_size);
                 }
@@ -1076,8 +1083,7 @@ class small_string_buffer
             case CoreType::Long: {
                 void* buf = nullptr;
                 if constexpr (core_type::use_std_allocator::value) {
-                    buf = std::malloc(new_buffer_size);
-                    if (!buf) std::abort();
+                    buf = safe::checked_alloc(std::malloc(new_buffer_size));
                 } else {
                     buf = allocator_ptr->allocate(new_buffer_size);
                 }
@@ -1094,6 +1100,18 @@ class small_string_buffer
     }
 
    protected:
+    /**
+     * @brief Maximum string size whose 8-byte aligned long buffer size still fits in size_type
+     * @return Maximum representable string size for CoreType::Long
+     */
+    [[nodiscard, gnu::always_inline]] consteval static inline auto max_aligned_long_buffer_size() noexcept -> size_t {
+        constexpr size_t kMaxAlignedBuffer = static_cast<size_t>(std::numeric_limits<size_type>::max() & ~size_type{7});
+        constexpr size_t kMaxAlignedByHeader =
+          kMaxAlignedBuffer - static_cast<size_t>(core_type::median_long_buffer_header_size());
+        constexpr size_t kMaxLongSize = static_cast<size_t>(core_type::max_long_buffer_size());
+        return kMaxAlignedByHeader < kMaxLongSize ? kMaxAlignedByHeader : kMaxLongSize;
+    }
+
     /**
      * @brief Determines optimal buffer size and type for a given string size
      * @param size Required string capacity
@@ -1117,10 +1135,11 @@ class small_string_buffer
               .buffer_size = static_cast<size_type>(AlignUpTo<8>(size + core_type::median_long_buffer_header_size())),
               .core_type = CoreType::Median};
         }
-        Assert(size <= core_type::max_long_buffer_size(),
-               "the buffer size should be less than the max value of size_type");
-        return {.buffer_size = static_cast<size_type>(AlignUpTo<8>(size + core_type::median_long_buffer_header_size())),
-                .core_type = CoreType::Long};
+        [[maybe_unused]] constexpr size_t kMaxAlignedLongSize = max_aligned_long_buffer_size();
+        SMALLSTRING_CHECK(size <= kMaxAlignedLongSize);
+        const uint64_t aligned = AlignUpTo<8>(size + core_type::median_long_buffer_header_size());
+        SMALLSTRING_CHECK(aligned <= std::numeric_limits<size_type>::max());
+        return {.buffer_size = static_cast<size_type>(aligned), .core_type = CoreType::Long};
     }
 
     /**
@@ -1133,7 +1152,12 @@ class small_string_buffer
     [[nodiscard, gnu::always_inline]] constexpr static inline auto calculate_new_buffer_size(size_t size,
                                                                                              float growth) noexcept
       -> buffer_type_and_size<size_type> {
-        return calculate_new_buffer_size(static_cast<size_t>(static_cast<float>(size) * growth));
+        constexpr size_t kMaxAlignedLongSize = max_aligned_long_buffer_size();
+        SMALLSTRING_CHECK(size <= kMaxAlignedLongSize);
+        const double grown_d = static_cast<double>(size) * static_cast<double>(growth);
+        const size_t grown =
+          (grown_d >= static_cast<double>(kMaxAlignedLongSize)) ? kMaxAlignedLongSize : static_cast<size_t>(grown_d);
+        return calculate_new_buffer_size(grown < size ? size : grown);
     }
 
     /**
@@ -1167,8 +1191,7 @@ class small_string_buffer
                 Assert(new_buffer_size % 8 == 0, "the buffer_size should be aligned to 8");
                 void* buf = nullptr;
                 if constexpr (core_type::use_std_allocator::value) {
-                    buf = std::malloc(new_buffer_size);
-                    if (!buf) std::abort();
+                    buf = safe::checked_alloc(std::malloc(new_buffer_size));
                 } else {
                     buf = _core.pmr_allocator.allocate(new_buffer_size);
                 }
@@ -1184,8 +1207,7 @@ class small_string_buffer
             case CoreType::Median: {
                 void* buf = nullptr;
                 if constexpr (core_type::use_std_allocator::value) {
-                    buf = std::malloc(new_buffer_size);
-                    if (!buf) std::abort();
+                    buf = safe::checked_alloc(std::malloc(new_buffer_size));
                 } else {
                     buf = _core.pmr_allocator.allocate(new_buffer_size);
                 }
@@ -1204,8 +1226,7 @@ class small_string_buffer
             case CoreType::Long: {
                 void* buf = nullptr;
                 if constexpr (core_type::use_std_allocator::value) {
-                    buf = std::malloc(new_buffer_size);
-                    if (!buf) std::abort();
+                    buf = safe::checked_alloc(std::malloc(new_buffer_size));
                 } else {
                     buf = _core.pmr_allocator.allocate(new_buffer_size);
                 }
@@ -1426,13 +1447,16 @@ class small_string_buffer
     constexpr auto operator=(const small_string_buffer& other) noexcept = delete;
     constexpr auto operator=(small_string_buffer&& other) noexcept = delete;
 
-    // RE2: common capture assignment stays inline without decoding capacity,
-    // data and size separately. memmove preserves self-overlapping assignment.
+    // Fast path for inline assignment without decoding capacity, data and size
+    // separately. memmove preserves self-overlapping assignment.
     bool assign_inline(const Char* source, size_type count) noexcept {
         if (count > core_type::internal_buffer_size() || _core.get_core_type() != 0)
             return false;
-        if (count) std::memmove(_core.internal.data, source, count);
-        _core.internal.internal_size = static_cast<uint8_t>(count);
+        if (count != 0) std::memmove(_core.internal.data, source, count);
+        #pragma GCC diagnostic push
+        #pragma GCC diagnostic ignored "-Wconversion"
+        _core.internal.internal_size = static_cast<uint8_t>(count & 0x3FU);
+        #pragma GCC diagnostic pop
         if constexpr (NullTerminated) _core.internal.data[count] = '\0';
         return true;
     }
@@ -1785,7 +1809,7 @@ class basic_small_string : private Buffer<Char, Core, Traits, Allocator, NullTer
      * @note This constructor exists to provide clear error message for nullptr usage
      */
     basic_small_string(std::nullptr_t /*unused*/) : buffer_type(Allocator{}) {
-        std::abort();
+        SMALLSTRING_THROW_LOGIC_ERROR("basic_small_string cannot be initialized with nullptr");
     }
 
     /**
@@ -1938,7 +1962,7 @@ class basic_small_string : private Buffer<Char, Core, Traits, Allocator, NullTer
     auto assign(const basic_small_string& str, size_t pos, size_t count = npos) -> basic_small_string& {
         auto other_size = str.size();
         if (pos > other_size) [[unlikely]] {
-            std::abort();
+            SMALLSTRING_THROW_OUT_OF_RANGE("assign: input pos is out of range");
         }
         if (this == &str) [[unlikely]] {
             // erase the other part
@@ -1977,14 +2001,16 @@ class basic_small_string : private Buffer<Char, Core, Traits, Allocator, NullTer
      */
     template <bool Safe = true>
     auto assign(const Char* s, size_type count) -> basic_small_string& {
-        Assert(s != nullptr || count == 0, "assign: s should not be nullptr");
+        SMALLSTRING_CHECK(s != nullptr || count == 0);
         if (this->assign_inline(s, count)) return *this;
         if constexpr (Safe) {
             this->template buffer_reserve<buffer_type::Need0::No, false>(count);
         }
         auto* buffer = buffer_type::get_buffer();
         // use memmove to handle the overlap
-        std::memmove(buffer, s, count);
+        if (count != 0) {
+            std::memmove(buffer, s, count);
+        }
         buffer_type::set_size(count);
         return *this;
     }
@@ -1999,8 +2025,7 @@ class basic_small_string : private Buffer<Char, Core, Traits, Allocator, NullTer
      */
     template <bool Safe = true>
     auto assign(const Char* s, size_t count) -> basic_small_string& {
-        Assert((count <= Core<Char, NullTerminated>::max_long_buffer_size()),
-               "assign: count should be less than the max value of size_type");
+        SMALLSTRING_CHECK((count <= Core<Char, NullTerminated>::max_long_buffer_size()));
         return assign(s, static_cast<size_type>(count));
     }
 
@@ -2102,7 +2127,7 @@ class basic_small_string : private Buffer<Char, Core, Traits, Allocator, NullTer
     [[nodiscard]] constexpr auto at(size_t pos) noexcept(not Safe) -> reference {
         if constexpr (Safe) {
             if (pos >= size()) [[unlikely]] {
-                std::abort();
+                SMALLSTRING_THROW_OUT_OF_RANGE("at: pos is out of range");
             }
         }
         return *(buffer_type::get_buffer() + pos);
@@ -2120,7 +2145,7 @@ class basic_small_string : private Buffer<Char, Core, Traits, Allocator, NullTer
     [[nodiscard]] constexpr auto at(size_t pos) const noexcept(not Safe) -> const_reference {
         if constexpr (Safe) {
             if (pos >= size()) [[unlikely]] {
-                std::abort();
+                SMALLSTRING_THROW_OUT_OF_RANGE("at: pos is out of range");
             }
         }
         return *(data() + pos);
@@ -2138,7 +2163,7 @@ class basic_small_string : private Buffer<Char, Core, Traits, Allocator, NullTer
     constexpr auto operator[](size_t pos) noexcept(not Safe) -> reference {
         if constexpr (Safe) {
             if (pos >= size()) [[unlikely]] {
-                std::abort();
+                SMALLSTRING_THROW_OUT_OF_RANGE("operator []: pos is out of range");
             }
         }
         return *(buffer_type::get_buffer() + pos);
@@ -2156,7 +2181,7 @@ class basic_small_string : private Buffer<Char, Core, Traits, Allocator, NullTer
     constexpr auto operator[](size_t pos) const noexcept(not Safe) -> const_reference {
         if constexpr (Safe) {
             if (pos >= size()) [[unlikely]] {
-                std::abort();
+                SMALLSTRING_THROW_OUT_OF_RANGE("operator []: pos is out of range");
             }
         }
         return *(data() + pos);
@@ -2167,14 +2192,20 @@ class basic_small_string : private Buffer<Char, Core, Traits, Allocator, NullTer
      * @return Reference to first character
      * @note Undefined behavior if string is empty
      */
-    [[nodiscard]] constexpr auto front() noexcept -> reference { return *reinterpret_cast<Char*>(data()); }
+    [[nodiscard]] constexpr auto front() noexcept -> reference {
+        SMALLSTRING_CHECK(!empty());
+        return *reinterpret_cast<Char*>(data());
+    }
 
     /**
      * @brief Accesses the first character in the string (const version)
      * @return Const reference to first character
      * @note Undefined behavior if string is empty
      */
-    [[nodiscard]] constexpr auto front() const noexcept -> const_reference { return *data(); }
+    [[nodiscard]] constexpr auto front() const noexcept -> const_reference {
+        SMALLSTRING_CHECK(!empty());
+        return *data();
+    }
 
     /**
      * @brief Accesses the last character in the string
@@ -2183,6 +2214,7 @@ class basic_small_string : private Buffer<Char, Core, Traits, Allocator, NullTer
      */
     [[nodiscard]] constexpr auto back() noexcept -> reference {
         auto size = buffer_type::size();
+        SMALLSTRING_CHECK(size > 0);
         auto buffer = buffer_type::get_buffer();
         return buffer[size - 1];
     }
@@ -2194,6 +2226,7 @@ class basic_small_string : private Buffer<Char, Core, Traits, Allocator, NullTer
      */
     [[nodiscard]] constexpr auto back() const noexcept -> const_reference {
         auto size = buffer_type::size();
+        SMALLSTRING_CHECK(size > 0);
         auto buffer = buffer_type::get_buffer();
         return buffer[size - 1];
     }
@@ -2437,7 +2470,7 @@ class basic_small_string : private Buffer<Char, Core, Traits, Allocator, NullTer
             return *this;
         }
         if (index > size()) [[unlikely]] {
-            std::abort();
+            SMALLSTRING_THROW_OUT_OF_RANGE("index is out of range");
         }
 
         Assert(count <= std::numeric_limits<size_type>::max(),
@@ -2488,7 +2521,7 @@ class basic_small_string : private Buffer<Char, Core, Traits, Allocator, NullTer
         }
         auto old_size = size();
         if (index > old_size) [[unlikely]] {
-            std::abort();
+            SMALLSTRING_THROW_OUT_OF_RANGE("index is out of range");
         }
         const auto buffer_address = reinterpret_cast<std::uintptr_t>(buffer_type::get_buffer());
         const auto source_address = reinterpret_cast<std::uintptr_t>(str);
@@ -2658,7 +2691,7 @@ class basic_small_string : private Buffer<Char, Core, Traits, Allocator, NullTer
     auto erase(size_t index = 0, size_t count = npos) -> basic_small_string& {
         auto old_size = this->size();
         if (index > old_size) [[unlikely]] {
-            std::abort();
+            SMALLSTRING_THROW_OUT_OF_RANGE("erase: index is out of range");
         }
         // calc the real count
         size_t real_count = std::min(count, old_size - index);
@@ -2781,7 +2814,7 @@ class basic_small_string : private Buffer<Char, Core, Traits, Allocator, NullTer
     template <bool Safe = true>
     constexpr auto append(const basic_small_string& other, size_t pos, size_t count = npos) -> basic_small_string& {
         if (pos > other.size()) [[unlikely]] {
-            std::abort();
+            SMALLSTRING_THROW_OUT_OF_RANGE("append: pos is out of range");
         }
         if (count == 0) [[unlikely]] {
             // do nothing
@@ -2995,7 +3028,7 @@ class basic_small_string : private Buffer<Char, Core, Traits, Allocator, NullTer
         auto [cap, old_size] = buffer_type::get_capacity_and_size();
         // check the pos is not out of range
         if (pos > old_size) [[unlikely]] {
-            std::abort();
+            SMALLSTRING_THROW_OUT_OF_RANGE("replace: pos is out of range");
         }
         if (count2 == 0) [[unlikely]] {
             // just erase the data
@@ -3048,7 +3081,7 @@ class basic_small_string : private Buffer<Char, Core, Traits, Allocator, NullTer
     auto replace(size_t pos, size_t count, const Char* str, size_t count2) -> basic_small_string& {
         auto [cap, old_size] = buffer_type::get_capacity_and_size();
         if (pos > old_size) [[unlikely]] {
-            std::abort();
+            SMALLSTRING_THROW_OUT_OF_RANGE("replace: pos is out of range");
         }
         if (count2 == 0) [[unlikely]] {
             return erase(pos, count);
@@ -3199,7 +3232,7 @@ class basic_small_string : private Buffer<Char, Core, Traits, Allocator, NullTer
         auto pos = std::distance(cbegin(), first);
         auto count = std::distance(first, last);
         if (count < 0) [[unlikely]] {
-            std::abort();
+            SMALLSTRING_THROW_INVALID_ARGUMENT("the range is invalid");
         }
         if constexpr (std::contiguous_iterator<InputIt>) {
             const auto count2 = std::distance(first2, last2);
@@ -3261,7 +3294,7 @@ class basic_small_string : private Buffer<Char, Core, Traits, Allocator, NullTer
     auto replace(size_t pos, size_t count, const StringViewLike& view, size_t pos2, size_t count2 = npos)
       -> basic_small_string& {
         if (pos2 > view.size()) [[unlikely]] {
-            std::abort();
+            SMALLSTRING_THROW_OUT_OF_RANGE("replace: pos2 is out of range");
         }
         count2 = std::min(count2, view.size() - pos2);
         const auto* source = view.data();
@@ -3283,7 +3316,7 @@ class basic_small_string : private Buffer<Char, Core, Traits, Allocator, NullTer
     auto copy(Char* dest, size_t count = npos, size_t pos = 0) const -> size_t {
         auto current_size = size();
         if (pos > current_size) [[unlikely]] {
-            std::abort();
+            SMALLSTRING_THROW_OUT_OF_RANGE("copy's pos > size()");
         }
         if ((count == npos) or (pos + count > current_size)) {
             count = current_size - pos;
@@ -3821,7 +3854,7 @@ class basic_small_string : private Buffer<Char, Core, Traits, Allocator, NullTer
     [[nodiscard]] constexpr auto compare(size_t pos1, size_t count1, const basic_small_string& other, size_t pos2,
                                          size_t count2 = npos) const -> int {
         if (pos2 > other.size()) [[unlikely]] {
-            std::abort();
+            SMALLSTRING_THROW_OUT_OF_RANGE("compare: pos2 is out of range");
         }
         count2 = std::min(count2, (other.size() - pos2));
         return compare(pos1, count1, other.data() + pos2, count2);
@@ -3861,7 +3894,7 @@ class basic_small_string : private Buffer<Char, Core, Traits, Allocator, NullTer
     [[nodiscard]] constexpr auto compare(size_t pos1, size_t count1, const Char* str, size_t count2) const -> int {
         // make sure the pos1 is valid
         if (pos1 > size()) [[unlikely]] {
-            std::abort();
+            SMALLSTRING_THROW_OUT_OF_RANGE("compare: pos1 is out of range");
         }
         // make sure the count1 is valid, if count1 > size() - pos1, set count1 = size() - pos1
         count1 = std::min(count1, (size() - pos1));
@@ -3898,7 +3931,7 @@ class basic_small_string : private Buffer<Char, Core, Traits, Allocator, NullTer
     [[nodiscard]] constexpr auto compare(size_t pos1, size_t count1, const StringViewLike& view, size_t pos2,
                                          size_t count2 = npos) const -> int {
         if (pos2 > view.size()) [[unlikely]] {
-            std::abort();
+            SMALLSTRING_THROW_OUT_OF_RANGE("compare: pos2 is out of range");
         }
         count2 = std::min<size_t>(count2, view.size() - pos2);
         return compare(pos1, count1, view.data() + pos2, count2);
@@ -3994,7 +4027,7 @@ class basic_small_string : private Buffer<Char, Core, Traits, Allocator, NullTer
     [[nodiscard]] constexpr auto substr(size_t pos = 0, size_t count = npos) const& -> basic_small_string {
         auto current_size = this->size();
         if (pos > current_size) [[unlikely]] {
-            std::abort();
+            SMALLSTRING_THROW_OUT_OF_RANGE("substr: pos is out of range");
         }
 
         return basic_small_string{data() + pos, static_cast<size_type>(std::min<size_t>(count, current_size - pos)),
@@ -4012,7 +4045,7 @@ class basic_small_string : private Buffer<Char, Core, Traits, Allocator, NullTer
     [[nodiscard]] constexpr auto substr(size_t pos = 0, size_t count = npos) && -> basic_small_string {
         auto current_size = this->size();
         if (pos > current_size) [[unlikely]] {
-            std::abort();
+            SMALLSTRING_THROW_OUT_OF_RANGE("substr: pos is out of range");
         }
         erase(0, pos);
         if (count < current_size - pos) {
@@ -5464,6 +5497,7 @@ static_assert(sizeof(small_byte_string) == 8, "small_byte_string should be same 
  * @note Requires fmt::format support
  * @note Uses fmt::formatted_size for efficient memory allocation
  */
+#if SMALLSTRING_ENABLE_FMT
 template <typename String, typename T>
 auto to_small_string(T value) -> String {
     auto size = fmt::formatted_size("{}", value);
@@ -5471,6 +5505,7 @@ auto to_small_string(T value) -> String {
     fmt::format_to(formatted.data(), "{}", value);
     return formatted;
 }
+#endif  // SMALLSTRING_ENABLE_FMT
 
 /**
  * @brief Converts a C-style string to a small string.
@@ -5534,6 +5569,7 @@ auto to_small_string(std::string_view view) -> String {
  * @note Inherits formatting behavior from std::string_view formatter
  * @note Provides zero-copy formatting by creating string_view from string data
  */
+#if SMALLSTRING_ENABLE_FMT
 template <typename Char,
           template <typename, template <class, bool> class, class T, class A, bool N, float G> class Buffer,
           template <typename, bool> class Core, class Traits, class Allocator, bool NullTerminated, float Growth>
@@ -5550,6 +5586,7 @@ struct fmt::formatter<small::basic_small_string<Char, Buffer, Core, Traits, Allo
         return fmt::formatter<std::string_view>::format({str.data(), str.size()}, ctx);
     }
 };
+#endif  // SMALLSTRING_ENABLE_FMT
 
 namespace small::pmr {
 using small_string = basic_small_string<char, small_string_buffer, pmr_core, std::char_traits<char>,
@@ -5577,6 +5614,7 @@ static_assert(sizeof(small_string) == 16, "small_string should be same as a poin
  * @note Uses fmt::formatted_size for efficient memory allocation
  * @note Memory is allocated using the provided polymorphic allocator
  */
+#if SMALLSTRING_ENABLE_FMT
 template <typename String, typename T>
 auto to_small_string(T value, std::pmr::polymorphic_allocator<char> allocator) -> String {
     auto size = fmt::formatted_size("{}", value);
@@ -5584,6 +5622,7 @@ auto to_small_string(T value, std::pmr::polymorphic_allocator<char> allocator) -
     fmt::format_to(formatted.data(), "{}", value);
     return formatted;
 }
+#endif  // SMALLSTRING_ENABLE_FMT
 
 /**
  * @brief Converts a C-style string to a PMR small string.

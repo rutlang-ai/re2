@@ -312,11 +312,9 @@ if(RE2_INSTALL)
           PUBLIC_HEADER DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/re2
           INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
   install(DIRECTORY third_party/containa/container DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/third_party/containa FILES_MATCHING PATTERN "*.hpp")
-  install(FILES third_party/smallstring/smallstring.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/third_party/smallstring)
-  install(DIRECTORY third_party/fmt/include/fmt DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/third_party/fmt/include FILES_MATCHING PATTERN "*.h")
+  install(FILES third_party/smallstring/smallstring.hpp third_party/smallstring/safecpp_smallstring.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/third_party/smallstring)
   install(FILES third_party/containa/LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/re2 RENAME Containa-LICENSE)
   install(FILES third_party/smallstring/LICENSE.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/re2 RENAME SmallString-LICENSE)
-  install(FILES third_party/fmt/LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/re2 RENAME fmt-LICENSE)
   install(EXPORT re2Targets
           DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/re2
           NAMESPACE re2::)

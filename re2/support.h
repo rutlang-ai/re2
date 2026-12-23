@@ -192,6 +192,9 @@ class StringView {
 };
 
 }  // namespace re2
+#ifndef SMALLSTRING_ENABLE_FMT
+#define SMALLSTRING_ENABLE_FMT 0
+#endif
 #include "third_party/smallstring/smallstring.hpp"
 namespace re2 {
 inline bool operator==(StringView a, const char* b) {

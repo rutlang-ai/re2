@@ -126,7 +126,7 @@ HFILES=\
 	re2/unicode_groups.h\
 	re2/walker-inl.h\
 
-HFILES+=$(wildcard third_party/containa/container/*.hpp third_party/smallstring/*.hpp third_party/fmt/include/fmt/*.h)
+HFILES+=$(wildcard third_party/containa/container/*.hpp third_party/smallstring/*.hpp)
 
 OFILES=\
 	obj/re2/runtime.o\
@@ -329,14 +329,12 @@ shared-install: obj/so/libre2.$(SOEXT) common-install
 .PHONY: common-install
 common-install:
 	mkdir -p $(DESTDIR)$(includedir)/re2 $(DESTDIR)$(libdir)/pkgconfig
-	mkdir -p $(DESTDIR)$(includedir)/third_party/containa/container $(DESTDIR)$(includedir)/third_party/smallstring $(DESTDIR)$(includedir)/third_party/fmt/include/fmt
+	mkdir -p $(DESTDIR)$(includedir)/third_party/containa/container $(DESTDIR)$(includedir)/third_party/smallstring
 	$(INSTALL_DATA) third_party/containa/container/*.hpp $(DESTDIR)$(includedir)/third_party/containa/container
 	$(INSTALL_DATA) third_party/smallstring/*.hpp $(DESTDIR)$(includedir)/third_party/smallstring
-	$(INSTALL_DATA) third_party/fmt/include/fmt/*.h $(DESTDIR)$(includedir)/third_party/fmt/include/fmt
 	mkdir -p $(DESTDIR)$(prefix)/share/licenses/re2
 	$(INSTALL_DATA) third_party/containa/LICENSE $(DESTDIR)$(prefix)/share/licenses/re2/Containa-LICENSE
 	$(INSTALL_DATA) third_party/smallstring/LICENSE.txt $(DESTDIR)$(prefix)/share/licenses/re2/SmallString-LICENSE
-	$(INSTALL_DATA) third_party/fmt/LICENSE $(DESTDIR)$(prefix)/share/licenses/re2/fmt-LICENSE
 	$(INSTALL_DATA) $(INSTALL_HFILES) $(DESTDIR)$(includedir)/re2
 	$(INSTALL_DATA) re2.pc.in $(DESTDIR)$(libdir)/pkgconfig/re2.pc
 	$(SED_INPLACE) -e "s#@CMAKE_INSTALL_FULL_INCLUDEDIR@#$(includedir)#" $(DESTDIR)$(libdir)/pkgconfig/re2.pc
