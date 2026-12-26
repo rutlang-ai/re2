@@ -23,7 +23,7 @@ if(RE2_SAFECPP)
     FetchContent_Declare(
       safecpp
       GIT_REPOSITORY https://github.com/rutlang-ai/safecpp.git
-      GIT_TAG be3746c77ef8bbf857ed1e51268f0dd2df93d622
+      GIT_TAG 15015b3149f64b235e25cd690ac7d6644cdee59d
       GIT_SHALLOW TRUE)
     set(SAFECPP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     set(SAFECPP_BUILD_CLANG_PLUGIN OFF CACHE BOOL "" FORCE)
@@ -312,7 +312,7 @@ if(RE2_INSTALL)
           PUBLIC_HEADER DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/re2
           INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
   install(DIRECTORY third_party/containa/container DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/third_party/containa FILES_MATCHING PATTERN "*.hpp")
-  install(FILES third_party/smallstring/smallstring.hpp third_party/smallstring/safecpp_smallstring.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/third_party/smallstring)
+  install(FILES third_party/smallstring/smallstring.hpp third_party/smallstring/smallstring_core16.hpp third_party/smallstring/tinystring_core.hpp third_party/smallstring/safecpp_smallstring.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/third_party/smallstring)
   install(FILES third_party/containa/LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/re2 RENAME Containa-LICENSE)
   install(FILES third_party/smallstring/LICENSE.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/re2 RENAME SmallString-LICENSE)
   install(EXPORT re2Targets

@@ -13,13 +13,20 @@ Vendored header dependencies (no external downloads are needed to build RE2):
   [clapdb/Containa#68](https://github.com/clapdb/Containa/pull/68).
   The aliased assignment fill-value fix is included upstream via
   [clapdb/Containa#69](https://github.com/clapdb/Containa/pull/69).
-- SmallString: https://github.com/clapdb/smallstring at 0f7c50349aad7d7e011f9e477a81fb8529d71465.
-  Both `smallstring.hpp` and `safecpp_smallstring.hpp` are vendored verbatim from upstream
-  with no local patches; `-fno-exceptions` support, `SMALLSTRING_ENABLE_FMT=0` (removing the
-  transitive `fmt` dependency), `malloc` null checks, `assign_inline`, non-integral iterator
-  constraints, and optional `rutlang-ai/safecpp` hardening (`SMALLSTRING_USE_SAFECPP`,
-  automatically enabled when `RE2_USE_SAFECPP` is defined) are included upstream via
-  [clapdb/smallstring#20](https://github.com/clapdb/smallstring/pull/20). The malloc-backed
+- SmallString: https://github.com/clapdb/smallstring at 3c5a04555b694dc04de84bf8b5da306bec62bf93.
+  `smallstring.hpp`, `smallstring_core16.hpp`, `tinystring_core.hpp`, and
+  `safecpp_smallstring.hpp` are vendored from upstream (with a local 4-line
+  `requires (!std::is_integral_v<InputIt>)` guard on `assign`/`insert`/`append`/`replace`
+  iterator overloads so calls like `append(1, char_expr)` resolve to `(size_t, Char)`).
+  Upgraded to the 16-byte Pure-SSO `small::small_string` (14B inline SSO, zero heap
+  header, single-byte offset-15 tag, 4-byte `safecpp::range_u32` size field) via
+  [clapdb/smallstring#22](https://github.com/clapdb/smallstring/pull/22),
+  [clapdb/smallstring#23](https://github.com/clapdb/smallstring/pull/23), and
+  [clapdb/smallstring#24](https://github.com/clapdb/smallstring/pull/24).
+  `-fno-exceptions` support, `SMALLSTRING_ENABLE_FMT=0` (removing the transitive `fmt`
+  dependency), `malloc` null checks, non-integral iterator constraints, and optional
+  `rutlang-ai/safecpp` hardening (`SMALLSTRING_USE_SAFECPP`, automatically enabled when
+  `RE2_USE_SAFECPP` is defined) are included upstream. The malloc-backed 16-byte
   `small_string` is used.
   The character-search bounds and aliased-append safety fixes are included upstream via
   [clapdb/smallstring#13](https://github.com/clapdb/smallstring/pull/13) and
