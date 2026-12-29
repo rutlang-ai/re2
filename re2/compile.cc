@@ -225,6 +225,7 @@ Compiler::Compiler() {
   failed_ = false;
   encoding_ = kEncodingUTF8;
   reversed_ = false;
+  anchor_ = RE2::UNANCHORED;
   ninst_ = 0;
   max_ninst_ = 1;  // make AllocInst for fail instruction okay
   max_mem_ = 0;
@@ -1165,7 +1166,7 @@ Prog* Compiler::Finish(Regexp* re) {
 
   if (!prog_->reversed()) {
     re2::String prefix;
-    bool prefix_foldcase;
+    bool prefix_foldcase = false;
     if (re->RequiredPrefixForAccel(&prefix, &prefix_foldcase))
       prog_->ConfigurePrefixAccel(prefix, prefix_foldcase);
   }

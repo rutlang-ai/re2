@@ -826,11 +826,11 @@ class RE2 {
 
   // Second cache line is relatively hot fields.
   // These are ordered oddly to pack everything.
-  int num_captures_;              // number of capturing groups
-  ErrorCode error_code_ : 29;     // error code (29 bits is more than enough)
-  bool longest_match_ : 1;        // cached copy of options_.longest_match()
-  bool is_one_pass_ : 1;          // can use prog_->SearchOnePass?
-  bool prefix_foldcase_ : 1;      // prefix_ is ASCII case-insensitive
+  int num_captures_ = -1;              // number of capturing groups
+  ErrorCode error_code_ : 29 = NoError; // error code (29 bits is more than enough)
+  bool longest_match_ : 1 = false;     // cached copy of options_.longest_match()
+  bool is_one_pass_ : 1 = false;       // can use prog_->SearchOnePass?
+  bool prefix_foldcase_ : 1 = false;   // prefix_ is ASCII case-insensitive
   re2::StringView prefix_view_;    // cached view avoids decoding smallstring in Match
   re2::String prefix_;            // required prefix (before suffix_regexp_)
   internal::UniquePtr<re2::Prog> prog_;

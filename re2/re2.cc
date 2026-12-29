@@ -242,8 +242,8 @@ void RE2::Init(re2::StringView pattern, const Options& options) {
     return;
   }
 
-  bool foldcase;
-  re2::Regexp* suffix;
+  bool foldcase = false;
+  re2::Regexp* suffix = nullptr;
   if (entire_regexp_->RequiredPrefix(&prefix_, &foldcase, &suffix)) {
     prefix_foldcase_ = foldcase;
     suffix_regexp_ = internal::RegexpRef::Adopt(suffix);
@@ -414,7 +414,7 @@ bool RE2::PartialMatchN(re2::StringView text, const RE2& re,
 
 bool RE2::ConsumeN(re2::StringView* input, const RE2& re,
                    const Arg* const args[], int n) {
-  size_t consumed;
+  size_t consumed = 0;
   if (re.DoMatch(*input, ANCHOR_START, &consumed, args, n)) {
     input->remove_prefix(consumed);
     return true;
@@ -425,7 +425,7 @@ bool RE2::ConsumeN(re2::StringView* input, const RE2& re,
 
 bool RE2::FindAndConsumeN(re2::StringView* input, const RE2& re,
                           const Arg* const args[], int n) {
-  size_t consumed;
+  size_t consumed = 0;
   if (re.DoMatch(*input, UNANCHORED, &consumed, args, n)) {
     input->remove_prefix(consumed);
     return true;
@@ -489,7 +489,7 @@ int RE2::GlobalReplace(re2::String* str,
           fullrune(p, static_cast<int>(std::min(ptrdiff_t{4}, ep - p)))) {
         // re is in UTF-8 mode and there is enough left of str
         // to allow us to advance by up to UTFmax bytes.
-        Rune r;
+        Rune r = 0;
         int n = chartorune(&r, p);
         // Some copies of chartorune have a bug that accepts
         // encodings of values in (10FFFF, 1FFFFF] as valid.
@@ -1119,6 +1119,7 @@ static const int kMaxNumberLength = 32;
 // REQUIRES "buf" must have length at least nbuf.
 // Copies "str" into "buf" and null-terminates.
 // Overwrites *np with the new length.
+SAFECPP_NUL_TERMINATED
 static const char* TerminateNumber(char* buf, size_t nbuf, const char* str,
                                    size_t* np, bool accept_spaces) {
   size_t n = *np;
@@ -1179,7 +1180,7 @@ bool Parse(const char* str, size_t n, float* dest) {
   static const int kMaxLength = 200;
   char buf[kMaxLength+1];
   str = TerminateNumber(buf, sizeof buf, str, &n, true);
-  char* end;
+  char* end = nullptr;
   errno = 0;
   float r = strtof(str, &end);
   if (end != str + n) return false;   // Leftover junk
@@ -1195,7 +1196,7 @@ bool Parse(const char* str, size_t n, double* dest) {
   static const int kMaxLength = 200;
   char buf[kMaxLength+1];
   str = TerminateNumber(buf, sizeof buf, str, &n, true);
-  char* end;
+  char* end = nullptr;
   errno = 0;
   double r = strtod(str, &end);
   if (end != str + n) return false;   // Leftover junk
@@ -1214,7 +1215,7 @@ static bool ParseDecimal(const char* str, size_t n, T* dest) {
     ++str; --n;
     if (n == 0 || !re2::internal::ascii_isdigit(*str)) return false;
   }
-  T value;
+  T value{};
   auto result = std::from_chars(str, str+n, value, 10);
   if (result.ec != std::errc() || result.ptr != str+n) return false;
   if (dest != NULL) *dest = value;
@@ -1227,7 +1228,7 @@ bool Parse(const char* str, size_t n, long* dest, int radix) {
   if (n == 0) return false;
   char buf[kMaxNumberLength+1];
   str = TerminateNumber(buf, sizeof buf, str, &n, false);
-  char* end;
+  char* end = nullptr;
   errno = 0;
   long r = strtol(str, &end, radix);
   if (end != str + n) return false;   // Leftover junk
@@ -1249,7 +1250,7 @@ bool Parse(const char* str, size_t n, unsigned long* dest, int radix) {
     return false;
   }
 
-  char* end;
+  char* end = nullptr;
   errno = 0;
   unsigned long r = strtoul(str, &end, radix);
   if (end != str + n) return false;   // Leftover junk
@@ -1261,7 +1262,7 @@ bool Parse(const char* str, size_t n, unsigned long* dest, int radix) {
 
 template <>
 bool Parse(const char* str, size_t n, short* dest, int radix) {
-  long r;
+  long r = 0;
   if (!Parse(str, n, &r, radix)) return false;  // Could not parse
   if ((short)r != r) return false;              // Out of range
   if (dest == NULL) return true;
@@ -1271,7 +1272,7 @@ bool Parse(const char* str, size_t n, short* dest, int radix) {
 
 template <>
 bool Parse(const char* str, size_t n, unsigned short* dest, int radix) {
-  unsigned long r;
+  unsigned long r = 0;
   if (!Parse(str, n, &r, radix)) return false;  // Could not parse
   if ((unsigned short)r != r) return false;     // Out of range
   if (dest == NULL) return true;
@@ -1281,7 +1282,7 @@ bool Parse(const char* str, size_t n, unsigned short* dest, int radix) {
 
 template <>
 bool Parse(const char* str, size_t n, int* dest, int radix) {
-  long r;
+  long r = 0;
   if (!Parse(str, n, &r, radix)) return false;  // Could not parse
   if ((int)r != r) return false;                // Out of range
   if (dest == NULL) return true;
@@ -1291,7 +1292,7 @@ bool Parse(const char* str, size_t n, int* dest, int radix) {
 
 template <>
 bool Parse(const char* str, size_t n, unsigned int* dest, int radix) {
-  unsigned long r;
+  unsigned long r = 0;
   if (!Parse(str, n, &r, radix)) return false;  // Could not parse
   if ((unsigned int)r != r) return false;       // Out of range
   if (dest == NULL) return true;
@@ -1305,7 +1306,7 @@ bool Parse(const char* str, size_t n, long long* dest, int radix) {
   if (n == 0) return false;
   char buf[kMaxNumberLength+1];
   str = TerminateNumber(buf, sizeof buf, str, &n, false);
-  char* end;
+  char* end = nullptr;
   errno = 0;
   long long r = strtoll(str, &end, radix);
   if (end != str + n) return false;   // Leftover junk
@@ -1326,7 +1327,7 @@ bool Parse(const char* str, size_t n, unsigned long long* dest, int radix) {
     // them.  This module is more strict and treats them as errors.
     return false;
   }
-  char* end;
+  char* end = nullptr;
   errno = 0;
   unsigned long long r = strtoull(str, &end, radix);
   if (end != str + n) return false;   // Leftover junk

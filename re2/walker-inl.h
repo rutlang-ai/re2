@@ -144,6 +144,7 @@ template<typename T, typename Result> struct WalkState {
 };
 
 template<typename T, typename Result> Regexp::Walker<T, Result>::Walker() {
+  max_visits_ = 0;
   stopped_early_ = false;
 }
 

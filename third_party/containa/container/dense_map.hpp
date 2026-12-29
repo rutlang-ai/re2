@@ -247,7 +247,7 @@ struct dense_hash<std::string_view> {
 struct string_hash {
     using is_transparent = void;
 
-    size_t operator()(const char* s) const noexcept {
+    size_t operator()(const char* s SAFECPP_NUL_TERMINATED) const noexcept {
         return static_cast<size_t>(detail::wyhash(s, std::strlen(s)));
     }
     size_t operator()(std::string_view s) const noexcept {
@@ -404,7 +404,8 @@ struct Group {
     __m128i ctrl;
 
     explicit Group(const int8_t* pos) {
-        ctrl = _mm_loadu_si128(reinterpret_cast<const __m128i*>(pos));
+        ctrl = _mm_setzero_si128();
+        std::memcpy(&ctrl, pos, sizeof(ctrl));
     }
 
     BitMask match(int8_t h) const {
