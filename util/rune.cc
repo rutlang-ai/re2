@@ -16,6 +16,13 @@
 #include <string.h>
 
 #include "util/utf.h"
+#if defined(RE2_USE_SAFECPP)
+#include "safecpp/cstring_view.h"
+#else
+#ifndef SAFECPP_NUL_TERMINATED
+#define SAFECPP_NUL_TERMINATED
+#endif
+#endif
 
 namespace re2 {
 
@@ -230,14 +237,14 @@ utflen(const char *s)
 }
 
 char*
-utfrune(const char *s, Rune c)
+utfrune(const char *s SAFECPP_NUL_TERMINATED, Rune c)
 {
 	int c1;
-	Rune r;
+	Rune r = 0;
 	int n;
 
 	if(c < Runesync)		/* not part of utf sequence */
-		return strchr((char*)s, c);
+		return const_cast<char*>(strchr(s, c));
 
 	for(;;) {
 		c1 = *(unsigned char*)s;

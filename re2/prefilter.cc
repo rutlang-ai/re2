@@ -22,6 +22,7 @@ static const bool ExtraDebug = false;
 // Initializes a Prefilter, allocating subs_ as necessary.
 Prefilter::Prefilter(Op op) {
   op_ = op;
+  unique_id_ = -1;
   if (op_ == AND || op_ == OR)
     subs_ = internal::AllocateOwned<Children>();
 }

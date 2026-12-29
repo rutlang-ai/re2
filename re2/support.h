@@ -612,8 +612,8 @@ enum Severity {
 };
 class Log {
  public:
-  Log(Severity s, const char* file, int line) : s_(s) {
-    fprintf(stderr, "%s:%d: ", file, line);
+  Log(Severity s, const char* file SAFECPP_NUL_TERMINATED, int line) : s_(s) {
+    fprintf(stderr, "%s:%d: ", file ? file : "", line);
   }
   ~Log() {
     fputc('\n', stderr);

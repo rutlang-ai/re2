@@ -13,6 +13,7 @@
 #include "safecpp/byte_span.h"
 #include "safecpp/checked_arithmetic.h"
 #include "safecpp/checked_index_range.h"
+#include "safecpp/cstring_view.h"
 #include "safecpp/integer_conversion.h"
 #include "safecpp/integer_types.h"
 #include "safecpp/modular_int.h"

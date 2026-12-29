@@ -408,7 +408,8 @@ DFA::DFA(Prog* prog, Prog::MatchKind kind, int64_t max_mem)
   : prog_(prog),
     kind_(kind),
     init_failed_(false),
-    mem_budget_(max_mem) {
+    mem_budget_(max_mem),
+    state_budget_(0) {
   if (ExtraDebug)
     re2::internal::FPrintF(stderr, "\nkind %d\n%s\n", kind_, prog_->DumpUnanchored());
   int nmark = 0;
@@ -1858,7 +1859,7 @@ bool Prog::SearchDFA(re2::StringView text, re2::StringView context,
   }
 
   DFA* dfa = GetDFA(kind);
-  const char* ep;
+  const char* ep = nullptr;
   bool matched = dfa->Search(text, context, anchored,
                              want_earliest_match, !reversed_,
                              failed, &ep, matches);
